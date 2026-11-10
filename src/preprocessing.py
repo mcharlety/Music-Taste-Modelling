@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+from sklearn.decomposition import PCA
 
 
 def filter_df(
@@ -92,32 +93,37 @@ def load_track_embeddings(
     missing_item_ids = item_ids
     print(f"Looking for {len(missing_item_ids)} track embeddings...")
 
-    parquet_file = pq.ParquetFile(embeddings_parquet_path)
-    total_rows = parquet_file.metadata.num_rows
-    print(f"Total rows in parquet file: {total_rows:,}")
-    df_total_found_embeddings_list = []
-    for i, batch in enumerate(parquet_file.iter_batches(
-        batch_size=batch_size,
-        columns=["item_id", embedding_col])
-    ):
-        df_batch = batch.to_pandas()
-        df_batch_found_tracks = df_batch[df_batch["item_id"].isin(missing_item_ids)]
-        found_ids = df_batch_found_tracks["item_id"].unique()
-        # logging progress
-        rows_read = min((i + 1) * batch_size, total_rows)
+    with pq.ParquetFile(embeddings_parquet_path) as parquet_file:
+        total_rows = parquet_file.metadata.num_rows
+        print(f"Total rows in parquet file: {total_rows:,}")
+        df_total_found_embeddings_list = []
 
-        if i % 10 == 0 or rows_read == total_rows:
-            print(
-                f"Rows read: {rows_read:>10,} / {total_rows:,} "
-                f"({rows_read / total_rows:5.1%})"
-                f" | Found in batch: {len(found_ids):,} tracks"
-            )
-        df_total_found_embeddings_list.append(df_batch_found_tracks)
+        for i, batch in enumerate(parquet_file.iter_batches(
+            batch_size=batch_size,
+            columns=["item_id", embedding_col])
+        ):
+            df_batch = batch.to_pandas()
 
-        missing_item_ids = np.setdiff1d(missing_item_ids, found_ids)
-        
-    print(f"Missing embeddings for {len(missing_item_ids)} tracks.")
-    print()
+            #copying only matching track features
+            df_batch_found_tracks = df_batch[df_batch["item_id"].isin(missing_item_ids)].copy()
+            df_batch_found_tracks[embedding_col] = (df_batch_found_tracks[embedding_col].map(np.copy))
+
+            found_ids = df_batch_found_tracks["item_id"].unique()
+            # logging progress
+            rows_read = min((i + 1) * batch_size, total_rows)
+
+            if i % 10 == 0 or rows_read == total_rows:
+                print(
+                    f"Rows read: {rows_read:>10,} / {total_rows:,} "
+                    f"({rows_read / total_rows:5.1%})"
+                    f" | Found in batch: {len(found_ids):,} tracks"
+                )
+            df_total_found_embeddings_list.append(df_batch_found_tracks)
+
+            missing_item_ids = np.setdiff1d(missing_item_ids, found_ids)
+            
+        print(f"Missing embeddings for {len(missing_item_ids)} tracks.")
+        print()
     df_total_found_embeddings = pd.concat(df_total_found_embeddings_list)
 
     return df_total_found_embeddings, missing_item_ids
@@ -172,7 +178,6 @@ def transform_data_to_arrays(df_counts_list, df_embeddings, uids_sampled, embedd
     
     
     return counts_arr_list, embedding_arr, user_ids, track_ids
-
 
 
 ############ wrapper function for data preparation ############
@@ -237,6 +242,10 @@ def prepare_data(
         seed=sample_seed
     )
 
+    # free up memory by deleting original dfs
+    del df_listens
+    del df_listens_filtered
+
     # log ids of users and items in the filtered dataset
     unique_user_ids = df_listens_filtered_downsampled["uid"].unique()
     unique_item_ids = df_listens_filtered_downsampled["item_id"].unique()
@@ -276,6 +285,11 @@ def prepare_data(
     processed_item_ids = df_processed["item_id"].unique()
     print(f"Processed data contains {len(processed_user_ids):,} users and {len(processed_item_ids):,} tracks and {len(df_processed):,} events.")
     print()
+
+    # update embeddings df if dropping of users leads to tracks beaing dropped
+    df_filtered_embeddings = df_filtered_embeddings[
+    df_filtered_embeddings["item_id"].isin(processed_item_ids)
+    ].copy()
 
     # split into training and validation sets
     print(f"Splitting data into training and validation sets ({train_split_frac:.0%}/{1 - train_split_frac:.0%})...")
@@ -321,3 +335,32 @@ def prepare_data(
         "user_ids": user_ids,
         "track_ids": track_ids,
     }
+
+############ PCA ###############
+
+def pca_on_preped_data(prepared_data, min_var_ratio=.8, pca=None):
+    """Fit and apply PCA on the prepared datasets features. 
+        Fits only on songs occuring in training split and then transforms both train and val arrays.
+        If pca is not None, just transforms train and val arrays with the given transformation.
+    
+    Parameters: 
+        prepared_data (dict): dict returned by func data_preparation.prepare_data 
+        min_var_ratio (float): min total varation to be retained by the PCs
+        pca (class): already fittet transformation
+    """
+
+    X = prepared_data["embedding_arr"]
+
+    train_mask = prepared_data["counts_train_arr"].sum(axis=0) > 0
+
+    if pca is None:
+        print(f"Fitting PCA on songs in training data...")
+        pca = PCA(n_components=min_var_ratio, svd_solver="full")
+
+        pca.fit(X[train_mask])
+        
+    print(f"Applying transformation on all songs...")
+    embed_arr = pca.transform(X)
+    print("done")
+    print()
+    return embed_arr, pca
