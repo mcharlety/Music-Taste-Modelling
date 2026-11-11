@@ -358,6 +358,7 @@ def pca_on_preped_data(prepared_data, min_var_ratio=.8, pca=None):
         pca = PCA(n_components=min_var_ratio, svd_solver="full")
 
         pca.fit(X[train_mask])
+        print(f"Used {pca.n_components_} PCs, explaining {pca.explained_variance_ratio_.sum():.1%} of the variance.")
         
     print(f"Applying transformation on all songs...")
     embed_arr = pca.transform(X)
