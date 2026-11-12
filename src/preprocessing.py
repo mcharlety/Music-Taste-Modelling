@@ -60,9 +60,11 @@ def downsample_users_df(df, n_users=100, seed=0):
         df (pandas df): dataset
         n_users (int): number of final users
     """
-    print(f"Downsampling to {n_users} users...")
+
     if n_users is None or n_users >= df["uid"].nunique():
+        print(f"Not downsampling, using all {df['uid'].nunique():,} users...")
         return df
+    print(f"Downsampling to {n_users} users...")
     uids = df["uid"].unique()
     rng = np.random.default_rng(seed)
     sampled_uids = rng.choice(uids, n_users, replace=False, )
@@ -180,8 +182,8 @@ def transform_data_to_arrays(df_counts_list, df_embeddings, uids_sampled, embedd
     return counts_arr_list, embedding_arr, user_ids, track_ids
 
 
-############ wrapper function for data preparation ############
-def prepare_data(
+############ wrapper function for data preparation of yambda data ############
+def preprocess_yambda_data(
         listens_data_dir,
         embedding_parquet_dir,
         organic_only=True,
