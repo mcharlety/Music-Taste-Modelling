@@ -338,6 +338,102 @@ def preprocess_yambda_data(
         "track_ids": track_ids,
     }
 
+
+def preprocess_music4all_data(
+        data_dir,
+        min_events_per_user=100,
+        n_users=100,
+        sample_seed=0,
+        split_seed=0,
+        train_split_frac=0.8,
+        m4a_feature_list = ["popularity", "danceability", "energy", "key", "mode", "valence", "tempo"]
+
+):
+    listens_path = (data_dir / "listening_history.csv")
+    features_path = (data_dir / "id_metadata.csv")
+    titles_path = (data_dir / "id_information.csv")
+    genres_path = (data_dir / "id_genres.csv")
+
+    listens_df = pd.read_csv(
+        listens_path, sep="\t", dtype={"user": str, "song": str}
+    ).rename(columns={"user": "uid", "song": "item_id"})
+
+    features_df = pd.read_csv(
+        features_path, sep="\t", dtype={"id": str}
+    ).rename(columns={"id": "item_id"})
+
+    titles_df = pd.read_csv(
+        titles_path, sep="\t", dtype={"id": str}
+    ).rename(columns={"id": "item_id", "song": "track_title"})
+
+    id_genres_df = pd.read_csv(
+        genres_path, sep="\t", dtype={"id": str}
+    ).rename(columns={"id": "item_id"})
+
+    # downsample users
+    listens_downsampled_df = downsample_users_df(listens_df, n_users=n_users, seed=sample_seed)
+    
+    user_ids = listens_downsampled_df["uid"].unique()
+    track_ids = listens_downsampled_df["item_id"].unique()
+    track_metadata = (
+        titles_df[titles_df["item_id"].isin(track_ids)]
+        .merge(
+            id_genres_df[["item_id", "genres"]],
+            on="item_id",
+            how="left",
+        )
+        .set_index("item_id")
+    )    
+
+    train_df, val_df = split_train_validation_per_user(listens_downsampled_df,  train_frac=train_split_frac, seed=split_seed)
+    train_counts_df, val_counts_df = count_events_per_user_song(train_df), count_events_per_user_song(val_df)
+    df_counts_list = [train_counts_df, val_counts_df]
+
+    # finalizing features / embedding array
+    features_arr = (
+        features_df.set_index("item_id")
+        .loc[track_ids, list(m4a_feature_list)]
+        .to_numpy(dtype=float)
+    )
+    track_metadata = track_metadata.reindex(track_ids)
+    # counts array
+    counts_arr_list = []
+    for df in df_counts_list:
+        counts_array = (
+            df
+            .pivot(index="uid", columns="item_id", values="count")
+            .reindex(index=user_ids, columns=track_ids)
+            .fillna(0)
+            .to_numpy()
+        )                                                               # shape (n_users, n_tracks)
+        counts_arr_list.append(counts_array)
+
+    counts_train_arr, counts_validation_arr = counts_arr_list
+
+    #tests
+    assert counts_array.sum() == df["count"].sum()
+    assert counts_array.shape[0] == user_ids.shape[0]
+    assert counts_array.shape[1] == track_ids.shape[0]
+    assert features_arr.shape[0] == track_ids.shape[0]
+    d = {
+        "counts_train_arr": counts_train_arr,
+        "counts_validation_arr": counts_validation_arr,
+        "embedding_arr": features_arr,
+        "features": m4a_feature_list,
+        "user_ids": user_ids,
+        "track_ids": track_ids,
+        "track_metadata": track_metadata,
+
+    }
+    print(
+    f"Prepared {len(user_ids):,} users and {len(track_ids):,} tracks. "
+    f"Train: {counts_train_arr.sum():,.0f} plays, "
+    f"validation: {counts_validation_arr.sum():,.0f} plays."
+)
+    return d
+
+
+
 ############ PCA ###############
 
 def pca_on_preped_data(prepared_data, min_var_ratio=.8, pca=None):
