@@ -7,7 +7,8 @@ matplotlib>=3.8,<4
 seaborn>=0.13,<0.14
 jupyterlab>=4,<5
 ipykernel>=6,<8
-umap-learn>=0.9,<1
+numpyro>=0.13,<1
+jax>=0.4,<1
 
 # Bayesian inference and diagnostics
 pymc>=6,<7
