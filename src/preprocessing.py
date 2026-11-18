@@ -346,9 +346,14 @@ def preprocess_music4all_data(
         sample_seed=0,
         split_seed=0,
         train_split_frac=0.8,
-        m4a_feature_list = ["popularity", "danceability", "energy", "key", "mode", "valence", "tempo"]
+        m4a_feature_list = ["popularity", "danceability", "energy", "key", "mode", "valence", "tempo"],
+        print_available_features=False,
 
 ):
+    available_features = ["popularity", "danceability", "energy", "key", "mode", "valence", "tempo"]
+    if print_available_features:
+        print(available_features)
+ 
     listens_path = (data_dir / "listening_history.csv")
     features_path = (data_dir / "id_metadata.csv")
     titles_path = (data_dir / "id_information.csv")
