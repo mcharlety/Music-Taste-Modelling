@@ -71,7 +71,7 @@ def hierarchical_score_model(
         smu=1, 
         tau0=1, 
         weights_scale="lin", 
-        model="linear"
+        model_type="linear"
 ):
     """Score model with hierachical prior, lin or log scaled weigths 
     and using a linear or quadratic score model.
@@ -79,9 +79,9 @@ def hierarchical_score_model(
     n_users = play_counts.shape[0]
     d = X.shape[1]
 
-    if model == "linear": p = d
-    elif model == "quadratic": p = d + (d**2+d)//2
-    else: raise ValueError("Unknown model setting...")
+    if model_type == "linear": p = d
+    elif model_type == "quadratic": p = d + (d**2+d)//2
+    else: raise ValueError("Unknown model_type setting...")
 
     if weights_scale == "log":
         weights = jnp.log1p(play_counts)
@@ -104,11 +104,11 @@ def hierarchical_score_model(
 
     theta = numpyro.deterministic("theta", mu+tau * z)
 
-    if model == "linear":
+    if model_type == "linear":
         beta = theta[:, :d]
         scores = linear_scores(X, beta)
 
-    elif model == "quadratic":
+    elif model_type == "quadratic":
         beta, Q = split_theta_quadratic(theta, d)
         scores = quadratic_scores(X, beta, Q)
 
