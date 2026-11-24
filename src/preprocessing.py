@@ -1,0 +1,367 @@
+# src/data_preparation.py
+
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+from sklearn.decomposition import PCA
+
+
+def filter_df(
+        df, 
+        organic_only=True, 
+        played_ratio_cutoff=50, 
+        min_events_per_user=200,
+):
+    """Filter listens dataset by event type,  playtime and min events per user
+    Parameters:
+        df (pandas df): dataset
+        organic_only (bool): whether to filter for organic events only
+        played_ratio_cutoff (int): minimum played ratio percentage to keep an event
+        min_events_per_user (int): minimum number of events per user to keep a user
+    """
+    events_original = len(df.index)
+    users_original = df['uid'].nunique()
+    events_before = events_original
+    print(f"Starting with {events_original:,} events and {users_original:,} users")
+
+    if organic_only:
+        df = df[df["is_organic"] == 1]
+        print(f"Organic filter: dropped {events_before - len(df):,} events ({(events_before - len(df))/events_before:.1%})"
+              f" | {len(df):,} remaining")
+        events_before = len(df)
+
+    if played_ratio_cutoff > 0:
+        df = df[df["played_ratio_pct"] >= played_ratio_cutoff]
+        print(f"Playtime filter: dropped {events_before - len(df):,} events ({(events_before - len(df))/events_before:.1%} )"
+              f" | {len(df):,} remaining")
+        events_before = len(df)
+
+    if min_events_per_user > 0:
+        events_per_user = df["uid"].value_counts()
+        eligible_users = events_per_user[
+        events_per_user >= min_events_per_user
+        ].index
+        df = df[df["uid"].isin(eligible_users)]
+        print(f"Events per user filter: dropped {events_before - len(df):,} events ({(events_before - len(df))/events_before:.1%})"
+              f" | {len(df):,} remaining")
+        events_before = len(df)
+
+    print(f"Total remaining: {len(df):,} events ({len(df) / events_original:.1%})"
+          f" | {df['uid'].nunique():,} users ({df['uid'].nunique()/users_original:.1%})")
+    print(f"Indiviual Tracks: {df['item_id'].nunique():,}")
+    print()
+    return df
+
+
+
+def downsample_users_df(df, n_users=100, seed=0):
+    """Randomly sample the whole histroy of n users for more efficient experimentation.
+    Parameters:
+        df (pandas df): dataset
+        n_users (int): number of final users
+    """
+    print(f"Downsampling to {n_users} users...")
+    if n_users is None or n_users >= df["uid"].nunique():
+        return df
+    uids = df["uid"].unique()
+    rng = np.random.default_rng(seed)
+    sampled_uids = rng.choice(uids, n_users, replace=False, )
+    df_sampled = df[df["uid"].isin(sampled_uids)]
+    print(f"Downsampled to {len(df_sampled):,} events ({len(df_sampled)/len(df):.1%})"
+          f" | {df_sampled['uid'].nunique():,} users ({df_sampled['uid'].nunique()/df['uid'].nunique():.1%})"
+          f" | {df_sampled['item_id'].nunique():,} indiviual tracks ({df_sampled['item_id'].nunique()/df['item_id'].nunique():.1%})")
+    print()
+    return df_sampled
+
+
+def load_track_embeddings(
+    embeddings_parquet_path,
+    item_ids,
+    batch_size=100000,
+    embedding_col="normalized_embed",
+):
+    """Load the necessary track embeddings in batches from the embedding parquet.
+    Parameters:
+        embeddings_parquet_path (string): Save path of the embedding parquet.
+        item_ids (array): Array of song (item_ids) to be loaded from the embedding parquet.
+        batch_size (int): Number of rows loaded per batch.
+        embedding_col (string): The name of the column containing the embeddings.
+    Returns:
+        df_total_found_embeddings (pandas df): Dataframe of found embeddings.
+        missing_item_ids (array): Array of item_ids that were not found in the parquet.
+    """
+    missing_item_ids = item_ids
+    print(f"Looking for {len(missing_item_ids)} track embeddings...")
+
+    with pq.ParquetFile(embeddings_parquet_path) as parquet_file:
+        total_rows = parquet_file.metadata.num_rows
+        print(f"Total rows in parquet file: {total_rows:,}")
+        df_total_found_embeddings_list = []
+
+        for i, batch in enumerate(parquet_file.iter_batches(
+            batch_size=batch_size,
+            columns=["item_id", embedding_col])
+        ):
+            df_batch = batch.to_pandas()
+
+            #copying only matching track features
+            df_batch_found_tracks = df_batch[df_batch["item_id"].isin(missing_item_ids)].copy()
+            df_batch_found_tracks[embedding_col] = (df_batch_found_tracks[embedding_col].map(np.copy))
+
+            found_ids = df_batch_found_tracks["item_id"].unique()
+            # logging progress
+            rows_read = min((i + 1) * batch_size, total_rows)
+
+            if i % 10 == 0 or rows_read == total_rows:
+                print(
+                    f"Rows read: {rows_read:>10,} / {total_rows:,} "
+                    f"({rows_read / total_rows:5.1%})"
+                    f" | Found in batch: {len(found_ids):,} tracks"
+                )
+            df_total_found_embeddings_list.append(df_batch_found_tracks)
+
+            missing_item_ids = np.setdiff1d(missing_item_ids, found_ids)
+            
+        print(f"Missing embeddings for {len(missing_item_ids)} tracks.")
+        print()
+    df_total_found_embeddings = pd.concat(df_total_found_embeddings_list)
+
+    return df_total_found_embeddings, missing_item_ids
+
+
+def df_drop_item_ids(df, item_ids_drop):
+    return df[~df["item_id"].isin(item_ids_drop)]
+
+
+def split_train_validation_per_user(df, train_frac=0.8, seed=0):
+    """Splitting filtered and sampled df into Training and Validation sets grouped per user
+
+    """
+    train = df.groupby("uid").sample(frac=train_frac, random_state=seed)
+    validation = df.drop(train.index)
+    return train, validation
+
+
+def count_events_per_user_song(df):
+    """Compute total counts per song for each user
+    """
+    track_counts = (df.groupby(["uid", "item_id"]).size().reset_index(name="count"))
+    return track_counts
+
+
+def transform_data_to_arrays(df_counts_list, df_embeddings, uids_sampled, embedding_col="normalized_embed"):
+    if isinstance(df_counts_list, pd.DataFrame):
+        df_counts_list = [df_counts_list]
+
+    track_ids = df_embeddings["item_id"].to_numpy()
+    user_ids = np.asarray(uids_sampled)
+    # embedding array
+    embedding_arr = np.stack(df_embeddings[embedding_col].to_numpy())   # shape (n_tracks, n_features)
+
+    # counts array
+    counts_arr_list = []
+    for df in df_counts_list:
+        counts_array = (
+            df
+            .pivot(index="uid", columns="item_id", values="count")
+            .reindex(index=user_ids, columns=track_ids)
+            .fillna(0)
+            .to_numpy()
+        )                                                               # shape (n_users, n_tracks)
+        counts_arr_list.append(counts_array)
+
+        #tests
+        assert counts_array.sum() == df["count"].sum()
+        assert counts_array.shape[0] == user_ids.shape[0]
+        assert counts_array.shape[1] == track_ids.shape[0]
+        assert embedding_arr.shape[0] == track_ids.shape[0]
+    
+    
+    return counts_arr_list, embedding_arr, user_ids, track_ids
+
+
+############ wrapper function for data preparation ############
+def prepare_data(
+        listens_data_dir,
+        embedding_parquet_dir,
+        organic_only=True,
+        played_ratio_cutoff=50,
+        min_events_per_user=100,
+        n_users=1000,
+        sample_seed=0,
+        split_seed=0,
+        train_split_frac=0.8,
+        batch_size=100_000,
+        embedding_col="normalized_embed",
+
+):
+    """
+    Prepare the data for training.
+
+    Args:
+        listens_data_dir (str): The directory containing the listens data.
+        embedding_parquet_dir (str): The directory containing the embedding data.
+        organic_only (bool): Whether to only include organic listens.
+        played_ratio_cutoff (int): The minimum played ratio to include a listen.
+        min_events_per_user (int): The minimum number of events to include a user.
+        n_users (int): The number of users to downsample to.
+        sample_seed (int): The seed for the random number generator used in sampling the data.
+        split_seed (int): The seed for the random number generator used in splitting the data.
+        train_split_frac (float): The fraction of the data to use for training.
+        batch_size (int): Number of rows loaded per batch.
+        embedding_col (string): The name of the column containing the embeddings.
+
+    Returns:
+        dict: A dictionary containing the prepared data.
+    """
+
+    df_listens = pd.read_parquet(listens_data_dir)
+
+    # sanity checks
+    assert df_listens.shape[0] > 0, "listens data is empty"
+    required_columns = [
+        "uid", "timestamp", "item_id", "is_organic",
+        "played_ratio_pct", "track_length_seconds",
+    ]
+    assert set(required_columns).issubset(df_listens.columns), (
+        "listens data is missing required columns"
+    )
+
+    # filtering for organic, played ratio, and minimum events per user
+    df_listens_filtered = filter_df(
+        df_listens,
+        organic_only=organic_only,
+        played_ratio_cutoff=played_ratio_cutoff,
+        min_events_per_user=min_events_per_user,
+    )
+
+    # downsampling users for more efficient experimentation
+    df_listens_filtered_downsampled = downsample_users_df(
+        df_listens_filtered,
+        n_users=n_users,
+        seed=sample_seed
+    )
+
+    # free up memory by deleting original dfs
+    del df_listens
+    del df_listens_filtered
+
+    # log ids of users and items in the filtered dataset
+    unique_user_ids = df_listens_filtered_downsampled["uid"].unique()
+    unique_item_ids = df_listens_filtered_downsampled["item_id"].unique()
+
+    # sanity checks
+    assert df_listens_filtered_downsampled.shape[0] > 0, "filtered listens data is empty"
+
+    # load embeddings
+    df_filtered_embeddings, missing_item_ids = load_track_embeddings(
+        embedding_parquet_dir,
+        unique_item_ids, 
+        batch_size=batch_size, 
+        embedding_col=embedding_col
+    )
+
+    # drop rows with missing embeddings
+    print(f"Dropping {df_listens_filtered_downsampled['item_id'].isin(missing_item_ids).sum()} events with missing embeddings...")
+    print()
+    df_processed = df_drop_item_ids(
+        df_listens_filtered_downsampled, 
+        missing_item_ids
+    )
+    
+
+    # check again for min events per user after dropping missing embeddings
+    print(f"Filtering again for min events per user ({min_events_per_user}) after dropping missing embeddings...")
+    df_processed = filter_df(
+        df_processed,
+        organic_only=False,
+        played_ratio_cutoff=0,
+        min_events_per_user=min_events_per_user,
+    )
+    print()
+    assert df_processed.shape[0] > 0, "processed listens data is empty"
+
+    processed_user_ids = df_processed["uid"].unique()
+    processed_item_ids = df_processed["item_id"].unique()
+    print(f"Processed data contains {len(processed_user_ids):,} users and {len(processed_item_ids):,} tracks and {len(df_processed):,} events.")
+    print()
+
+    # update embeddings df if dropping of users leads to tracks beaing dropped
+    df_filtered_embeddings = df_filtered_embeddings[
+    df_filtered_embeddings["item_id"].isin(processed_item_ids)
+    ].copy()
+
+    # split into training and validation sets
+    print(f"Splitting data into training and validation sets ({train_split_frac:.0%}/{1 - train_split_frac:.0%})...")
+    df_train, df_validation = split_train_validation_per_user(
+        df_processed, 
+        train_frac=train_split_frac, 
+        seed=split_seed
+    )
+    print(f"Training set contains {len(df_train):,} events ({len(df_train)/len(df_processed):.1%})")
+    print(f"Validation set contains {len(df_validation):,} events ({len(df_validation)/len(df_processed):.1%})")
+    print()
+
+    # count the number of events in each set
+    print("Counting events per user-song pair in training and validation sets...")
+    df_train_count = count_events_per_user_song(df_train)
+    df_validation_count = count_events_per_user_song(df_validation)
+    assert (
+        df_train_count["count"].sum()
+        + df_validation_count["count"].sum()
+        == len(df_processed)
+    ), "Counts do not match the number of events in the processed data"
+    print()
+
+    # transform the data into a dictionary of arrays for training and validation
+    print("Transforming data into arrays for training and validation...")
+    counts_arr_list, embedding_arr, user_ids, track_ids = transform_data_to_arrays(
+        [df_train_count, df_validation_count],
+        df_filtered_embeddings,
+        processed_user_ids,
+        embedding_col=embedding_col,
+    )
+    counts_train_arr, counts_validation_arr = counts_arr_list
+    print(f"Counts train array shape: {counts_train_arr.shape}")
+    print(f"Counts validation array shape: {counts_validation_arr.shape}")
+    print(f"Embedding array shape: {embedding_arr.shape}")
+    print()
+
+    return {
+        "df_processed": df_processed,
+        "counts_train_arr": counts_train_arr,
+        "counts_validation_arr": counts_validation_arr,
+        "embedding_arr": embedding_arr,
+        "user_ids": user_ids,
+        "track_ids": track_ids,
+    }
+
+############ PCA ###############
+
+def pca_on_preped_data(prepared_data, min_var_ratio=.8, pca=None):
+    """Fit and apply PCA on the prepared datasets features. 
+        Fits only on songs occuring in training split and then transforms both train and val arrays.
+        If pca is not None, just transforms train and val arrays with the given transformation.
+    
+    Parameters: 
+        prepared_data (dict): dict returned by func data_preparation.prepare_data 
+        min_var_ratio (float): min total varation to be retained by the PCs
+        pca (class): already fittet transformation
+    """
+
+    X = prepared_data["embedding_arr"]
+
+    train_mask = prepared_data["counts_train_arr"].sum(axis=0) > 0
+
+    if pca is None:
+        print(f"Fitting PCA on songs in training data...")
+        pca = PCA(n_components=min_var_ratio, svd_solver="full")
+
+        pca.fit(X[train_mask])
+        print(f"Used {pca.n_components_} PCs, explaining {pca.explained_variance_ratio_.sum():.1%} of the variance.")
+        
+    print(f"Applying transformation on all songs...")
+    embed_arr = pca.transform(X)
+    print("done")
+    print()
+    return embed_arr, pca
