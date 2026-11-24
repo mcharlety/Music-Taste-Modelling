@@ -117,7 +117,52 @@ def hierarchical_score_model(
     numpyro.factor("plays", jnp.sum(weights * log_probs))
 
 
+########## validation ##############
 
+def validatio_nlpd(X, counts, theta_draws, model='linear'):
+    u, d = counts.shape
+    f = X.shape[1]
+    # stack chains 
+    theta_draws = theta_draws.reshape(-1, *theta_draws.shape[-2:])
+
+    # compute probabilites for each user and song
+    log_sum_probs = np.full(counts.shape, -np.inf)
+
+    if model == 'linear':
+        def scores(X, theta):
+            beta = theta[:, :f] # one param for each user :d
+            return linear_scores(X, beta)
+        
+    elif model == 'quadratic':
+        def scores(X, theta):
+            beta, Q = split_theta_quadratic(theta, f)
+            return quadratic_scores(X, beta, Q)
+
+    for theta in theta_draws:
+        s = scores(X, theta)                                    # (n_users, n_songs)
+        log_probs = song_log_probs(s)                    # (n_users, n_songs) 
+        log_sum_probs = np.logaddexp(log_sum_probs, log_probs)  # (n_users, n_songs) 
+    
+    log_predictive = log_sum_probs - np.log(len(theta_draws))   # (n_users, n_songs) 
+
+  # compute NLPD per user and for all
+    played = counts > 0
+  
+    loss = np.zeros_like(log_predictive)
+    loss[played] = -counts[played] * log_predictive[played]
+    loss_per_user = loss.sum(axis=1)
+    plays_per_user = counts.sum(axis=1)
+    active = plays_per_user > 0
+
+    nlpd_per_user = (loss_per_user[active] / plays_per_user[active])
+
+    nlpd_per_event = loss_per_user.sum() / plays_per_user.sum()
+
+    return nlpd_per_user, nlpd_per_event
+
+
+def uniform_baseline(X):
+    return np.log(X.shape[0])
 
 
 ########## models helpers #########
@@ -134,3 +179,4 @@ def split_theta_quadratic(theta, d):
     q = theta[:, d:]
     Q = unpack_symmetric(q, d)
     return beta, Q
+
