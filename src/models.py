@@ -70,8 +70,9 @@ def hierarchical_score_model(
         mu0=0, 
         smu=1, 
         tau0=1, 
+        prior_type="hierachical",
         weights_scale="lin", 
-        model_type="linear"
+        model_type="linear",
 ):
     """Score model with hierachical prior, lin or log scaled weigths 
     and using a linear or quadratic score model.
@@ -90,13 +91,16 @@ def hierarchical_score_model(
     else: 
         raise ValueError("Unknown weigths_scale setting...")
 
-    mu = numpyro.sample(
-        "mu", dist.Normal(mu0, smu).expand([p]).to_event(1)
-    )
+    if prior_type == "hierachical":
+        mu = numpyro.sample("mu", dist.Normal(mu0, smu).expand([p]).to_event(1))
+        tau = numpyro.sample("tau", dist.HalfNormal(tau0).expand([p]).to_event(1))
 
-    tau = numpyro.sample(
-        "tau", dist.HalfNormal(tau0).expand([p]).to_event(1)
-    )
+    # simple independent version were all params share the same 
+    # more advanced would be to fit the mu and tau for all params (maybe later)
+    elif prior_type == "independent":
+        mu, tau = 0.0, 1.0
+    else:
+        raise ValueError(f"Unknown prior_type: {prior_type!r}")
 
     z = numpyro.sample(
         "z", dist.Normal(0.0, 1.0).expand([n_users, p]).to_event(2)
