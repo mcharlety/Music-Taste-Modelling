@@ -11,6 +11,7 @@ DEFAULT_CONFIG = {
         'mu0': 0,
         'smu': 1,
         'stau': 1,
+        'prior_type': 'hierachical'
     },
     'mcmc': {
         'num_warmup': 300,
@@ -20,7 +21,7 @@ DEFAULT_CONFIG = {
     },
     'model': {
         'weights_scale': 'log',
-        'model_type': 'linear'
+        'model_type': 'linear',
     }
 }
 
@@ -33,13 +34,24 @@ def run_mcmc(X, counts, *, config):
     mu0 = prior['mu0']
     smu = prior['smu']
     stau = prior['stau']
+    prior_type = prior['prior_type']
+
 
     mcmc = MCMC(
         NUTS(models.hierarchical_score_model),
         **config['mcmc'],
     )
     
-    mcmc.run(random.key(config['seed']), jnp.asarray(X), jnp.asarray(counts), mu0, smu, stau, **config['model'])
+    mcmc.run(
+        random.key(config['seed']), 
+        jnp.asarray(X), 
+        jnp.asarray(counts), 
+        mu0, 
+        smu, 
+        stau, 
+        prior_type, 
+        **config['model'], 
+    )
     
     posterior = mcmc.get_samples(group_by_chain=True)
     if config['verbose']:
@@ -48,3 +60,4 @@ def run_mcmc(X, counts, *, config):
         print(f"Chains: {posterior['theta'].shape[0]}, Samples: {posterior['theta'].shape[1]}")
         print(f"Users: {posterior['theta'].shape[2]}, Features: {posterior['theta'].shape[3]}")
     return mcmc, posterior
+
