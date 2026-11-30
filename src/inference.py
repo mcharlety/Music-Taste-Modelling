@@ -106,4 +106,4 @@ def run_svi(X, counts, *, config):
         **config['prior'],
         **config["model"],
     )
-    return svi, draws
+    return fit, draws
