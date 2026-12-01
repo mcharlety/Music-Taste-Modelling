@@ -461,7 +461,7 @@ def preprocess_music4all_data(
 
 ############ PCA ###############
 
-def pca_on_preped_data(prepared_data, min_var_ratio=.8, pca=None):
+def pca_on_preped_data(prepared_data, min_var_ratio=.8, pca=None,whiten=False):
     """Fit and apply PCA on the prepared datasets features. 
         Fits only on songs occuring in training split and then transforms both train and val arrays.
         If pca is not None, just transforms train and val arrays with the given transformation.
@@ -478,7 +478,7 @@ def pca_on_preped_data(prepared_data, min_var_ratio=.8, pca=None):
 
     if pca is None:
         print(f"Fitting PCA on songs in training data...")
-        pca = PCA(n_components=min_var_ratio, svd_solver="full")
+        pca = PCA(n_components=min_var_ratio, svd_solver="full",whiten=whiten)
 
         pca.fit(X[train_mask])
         print(f"{pca.n_components_} PCs, explaining {pca.explained_variance_ratio_.sum():.1%} of the variance.")
@@ -511,6 +511,7 @@ def load_dataset(
         split_seed=0,
         data_dir=Path.home() / "data_bs",
         preloaded_data_dir="data/downsampled_10user_dataset.npz",
+        whiten=False
         
 ):
     if dataset == 'yambda':
@@ -540,7 +541,7 @@ def load_dataset(
             counts_val = data["counts_validation_arr"]
             
         check_split_counts(counts_train, counts_val)
-        transformed_embeddings, pca = pca_on_preped_data(data, )
+        transformed_embeddings, pca = pca_on_preped_data(data, whiten=whiten)
 
         assert pcs <= transformed_embeddings.shape[1], f"Requested {pcs} PCs, but only {transformed_embeddings.shape[1]} available."
         assert pcs > 0, f"Requested {pcs} PCs, but must be > 0."

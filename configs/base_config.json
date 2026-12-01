@@ -14,7 +14,8 @@
     "sampling_seed": 0,
     "train_val_split_seed": 0,
     "data_dir": "/Users/luisbaumann/data_bs/",
-    "preloaded_data_dir": "data/downsampled_10user_dataset.npz"
+    "preloaded_data_dir": "data/downsampled_10user_dataset.npz",
+    "whiten": true
   },
   "model": {
     "model_type": "linear",
@@ -37,5 +38,9 @@
     "num_samples": 500,
     "num_chains": 2,
     "chain_method": "sequential"
+  },
+  "checks": {
+    "n_draws": 200,
+    "top_share": 0.01
   }
 }

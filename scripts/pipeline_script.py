@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 from datetime import datetime
 
-from src import preprocessing, models, inference
+from src import preprocessing, models, inference, checks
 
 
 
@@ -44,9 +44,41 @@ def run_pipeline(config, output_dir):
         m4a_feature_list=config['data']['m4a_feature_list'],
         standardize_music4all=config['data']['standardize_music4all'],
         data_dir=Path(config['data']['data_dir']),
-        preloaded_data_dir=config['data']['preloaded_data_dir']
+        preloaded_data_dir=config['data']['preloaded_data_dir'],
+        whiten=config['data']['whiten']
     )
+    # Scaling prior
+    import copy
+    d = X.shape[1]
+    p = d if model_type == 'linear' else d + d * (d + 1) // 2
+    fit_config = copy.deepcopy(config)
+    fit_config['prior']['smu'] = config['prior']['smu'] / np.sqrt(p)
+    fit_config['prior']['stau'] = config['prior']['stau'] / np.sqrt(p)
 
+    #prior predictive check
+    from jax import random
+    import jax.numpy as jnp
+    from numpyro.infer import Predictive
+
+    prior_pred = Predictive(models.hierarchical_score_model,
+                        num_samples=config['checks']['n_draws'],
+                        return_sites=("theta",))
+    prior_theta = prior_pred(random.fold_in(random.key(config['seed']), 2),
+                         jnp.asarray(X), jnp.asarray(counts_train),
+                         **fit_config['prior'], **fit_config['model'])["theta"]
+
+    catalogue = checks.build_catalogue(np.asarray(X), model_type)
+    n_u = counts_train.sum(axis=1).astype(int)
+    prior_results = checks.predictive_check(
+        prior_theta, catalogue, np.asarray(X), counts_train, n_u,
+        np.random.default_rng([config['seed'], 2]),
+        n_draws=config['checks']['n_draws'], top_share=config['checks']['top_share'],
+    )
+    np.savez(run_dir / 'prior_checks.npz', **prior_results)
+    for name in ("concentration", "BUS", "WUS", "CTP", "shift"):
+        print(f"prior {name}: observed {prior_results[name + '_obs']:.3f}, p_B {prior_results[name + '_pB']:.2f}")
+    with open(run_dir / 'effective_prior.json', 'w') as f:
+        json.dump(fit_config['prior'], f, indent=4)
     # inference of posterior distribution
     inference_type = config['inference']
     
@@ -56,10 +88,10 @@ def run_pipeline(config, output_dir):
     fit_start = time.perf_counter()
     if inference_type == 'mcmc':
         print("Inference using MCMC...")
-        mcmc, posterior = inference.run_mcmc(X, counts_train, config=config)
+        mcmc, posterior = inference.run_mcmc(X, counts_train, config=fit_config)
     elif inference_type == 'svi':
         print(f"Inference using SVI with a {config['svi']['guide_type']} guide...")
-        fit, posterior = inference.run_svi(X, counts_train, config=config)
+        fit, posterior = inference.run_svi(X, counts_train, config=fit_config)
 
 
     fit_seconds = time.perf_counter() - fit_start
@@ -107,7 +139,17 @@ def run_pipeline(config, output_dir):
         active_user_ids=active_user_ids,
     )
     
-    # todo: metrics, plots, etc of the posterior distribution, e.g. posterior predictive checks, etc.
+
+# posterior predictive check on the training counts
+    rng = np.random.default_rng(config['seed'])
+    check_results = checks.predictive_check(
+        posterior['theta'], catalogue, np.asarray(X), counts_train, n_u, rng,
+        n_draws=config['checks']['n_draws'], top_share=config['checks']['top_share'],
+    )
+    np.savez(run_dir / 'checks.npz', **check_results)
+    for name in ("concentration", "BUS", "WUS", "CTP", "shift"):
+        print(f"{name}: observed {check_results[name + '_obs']:.3f}, p_B {check_results[name + '_pB']:.2f}")
+    # todo: plots, etc of the posterior distribution
 
 
     print(f"Results saved to {run_dir}")
