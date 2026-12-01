@@ -1,6 +1,6 @@
 import numpy as np
 from scipy.special import softmax
-from src.test_statistics import m_u, concentration, BUS, WUS, CTP, shift
+from src.test_statistics import concentration, BUS, WUS, CTP
 
 
 def build_catalogue(X,model_type):
@@ -80,22 +80,19 @@ def predictive_check(theta_draws, catalogue, X, counts_obs, n_u, rng, n_draws, t
     bus=np.empty(shape=(thinned_theta.shape[0]))
     wus=np.empty(shape=(thinned_theta.shape[0]))
     ctp=np.empty(shape=(thinned_theta.shape[0]))
-    Shift=np.empty(shape=(thinned_theta.shape[0]))
     for i,theta in enumerate(thinned_theta):        # one replicated dataset per kept draw
         counts=simulate_counts(theta,catalogue,n_u,rng)   # (n_users, n_tracks), statistics computed and counts discarded
         con[i]=np.median(concentration(counts))
         bus[i]=BUS(counts,X)
         wus[i]=np.median(WUS(counts,X))
         ctp[i]=CTP(counts,top_share)
-        Shift[i]=shift(counts,X)
     T_obs = {
         "concentration": np.median(concentration(counts_obs)),
         "BUS":           BUS(counts_obs, X),
         "WUS":           np.median(WUS(counts_obs, X)),
         "CTP":           CTP(counts_obs, top_share),
-        "shift":         shift(counts_obs, X),
     }
-    T_rep = {"concentration": con, "BUS": bus, "WUS": wus, "CTP": ctp, "shift": Shift}
+    T_rep = {"concentration": con, "BUS": bus, "WUS": wus, "CTP": ctp}
 
     result = {}
     for name in T_obs:

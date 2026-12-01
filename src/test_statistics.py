@@ -67,17 +67,3 @@ def CTP(n_plays_per_user_per_song,top_share):
     k=max(1,int(round(top_share*N_t.shape[-1])))         # number of top tracks
     top=np.sort(N_t,axis=-1)[...,-k:]                    # the k largest totals
     return np.sum(top,axis=-1)/np.sum(N_t,axis=-1)       # (...,)
-
-def shift(n_plays_per_user_per_song, features):
-    """
-    Population shift: length of the users' average play-averaged feature vector,
-    i.e. how far the population as a whole leans away from the catalogue average.
-    Sign-free (a PCA sign flip doesn't change it), so it pins s_mu, not mu_0.
-
-    n_plays_per_user_per_song:  (..., n_users, n_songs)
-    features:                   (n_songs, d)
-
-    Returns: (...), i.e. scalar for one dataset, (S,) for a stack of S datasets
-    """
-    m = m_u(n_plays_per_user_per_song, features)          # (..., n_users, d)
-    return np.linalg.norm(np.mean(m, axis=-2), axis=-1)   # mean over users, then length over features

@@ -2,11 +2,12 @@ import argparse
 import json
 
 import numpy as np
+import matplotlib.pyplot as plt
 from pathlib import Path
 import time
 from datetime import datetime
 
-from src import preprocessing, models, inference, checks
+from src import preprocessing, models, inference, checks, plotting
 
 
 
@@ -75,10 +76,17 @@ def run_pipeline(config, output_dir):
         n_draws=config['checks']['n_draws'], top_share=config['checks']['top_share'],
     )
     np.savez(run_dir / 'prior_checks.npz', **prior_results)
-    for name in ("concentration", "BUS", "WUS", "CTP", "shift"):
+    for name in ("concentration", "BUS", "WUS", "CTP"):
         print(f"prior {name}: observed {prior_results[name + '_obs']:.3f}, p_B {prior_results[name + '_pB']:.2f}")
+    
+    fig = plotting.plot_check(prior_results, "Prior predictive check")
+    fig.savefig(run_dir / 'prior_checks.png', dpi=150)
+    plt.close(fig)
+    
     with open(run_dir / 'effective_prior.json', 'w') as f:
         json.dump(fit_config['prior'], f, indent=4)
+    
+    
     # inference of posterior distribution
     inference_type = config['inference']
     
@@ -147,10 +155,12 @@ def run_pipeline(config, output_dir):
         n_draws=config['checks']['n_draws'], top_share=config['checks']['top_share'],
     )
     np.savez(run_dir / 'checks.npz', **check_results)
-    for name in ("concentration", "BUS", "WUS", "CTP", "shift"):
+    for name in ("concentration", "BUS", "WUS", "CTP"):
         print(f"{name}: observed {check_results[name + '_obs']:.3f}, p_B {check_results[name + '_pB']:.2f}")
-    # todo: plots, etc of the posterior distribution
 
+    fig = plotting.plot_check(check_results, "Posterior predictive check")
+    fig.savefig(run_dir / 'checks.png', dpi=150)
+    plt.close(fig)
 
     print(f"Results saved to {run_dir}")
     print(f"Fit time: {fit_seconds:.1f} seconds")
