@@ -538,16 +538,20 @@ def load_dataset(
             )
             counts_train = data["counts_train_arr"]
             counts_val = data["counts_validation_arr"]
-            
+
         check_split_counts(counts_train, counts_val)
-        transformed_embeddings, pca = pca_on_preped_data(data, )
+        if pcs is not None:
+            transformed_embeddings, pca = pca_on_preped_data(data, )
 
-        assert pcs <= transformed_embeddings.shape[1], f"Requested {pcs} PCs, but only {transformed_embeddings.shape[1]} available."
-        assert pcs > 0, f"Requested {pcs} PCs, but must be > 0."
+            assert pcs <= transformed_embeddings.shape[1], f"Requested {pcs} PCs, but only {transformed_embeddings.shape[1]} available."
+            assert pcs > 0, f"Requested {pcs} PCs, but must be > 0."
 
-        X = transformed_embeddings[:, :pcs]
-        print(f"Using {pcs} PCs, explaining {pca.explained_variance_ratio_[:pcs].sum():.1%} of the variance.")
-
+            X = transformed_embeddings[:, :pcs]
+            print(f"Using {pcs} PCs, explaining {pca.explained_variance_ratio_[:pcs].sum():.1%} of the variance.")
+        else: 
+            X = data["embedding_arr"]
+            print(f"Using all {X.shape[1]} features.")
+            
         return X, counts_train, counts_val, data
     
     elif dataset == 'music4all':
