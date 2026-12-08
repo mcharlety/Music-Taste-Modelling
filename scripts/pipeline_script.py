@@ -44,7 +44,8 @@ def run_pipeline(config, output_dir):
         m4a_feature_list=config['data']['m4a_feature_list'],
         standardize_music4all=config['data']['standardize_music4all'],
         data_dir=Path(config['data']['data_dir']),
-        preloaded_data_dir=config['data']['preloaded_data_dir']
+        preloaded_data_dir=config['data']['preloaded_data_dir'],
+        whiten=config['data'].get('whiten', False),
     )
 
     # inference of posterior distribution
