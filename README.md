@@ -1,4 +1,4 @@
-# BS-26 · Bayesian models of music listening
+# BS-26  Bayesian models of music listening
 
 Fit a listener model on training plays and evaluate its predictions on held-out plays. The notebook and command-line script call the same runner.
 
