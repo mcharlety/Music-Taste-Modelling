@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 from sklearn.decomposition import PCA
+from pathlib import Path
 
 
 def filter_df(
@@ -347,6 +348,7 @@ def preprocess_music4all_data(
         split_seed=0,
         train_split_frac=0.8,
         m4a_feature_list = ["popularity", "danceability", "energy", "key", "mode", "valence", "tempo"],
+        standardize_music4all=True,
         print_available_features=False,
 
 ):
@@ -410,23 +412,41 @@ def preprocess_music4all_data(
             .reindex(index=user_ids, columns=track_ids)
             .fillna(0)
             .to_numpy()
-        )                                                               # shape (n_users, n_tracks)
+        )                                 # shape (n_users, n_tracks)
         counts_arr_list.append(counts_array)
 
     counts_train_arr, counts_validation_arr = counts_arr_list
 
+
+    # normalize features based on training data
+    if standardize_music4all:
+        train_track_mask = counts_train_arr.sum(axis=0) > 0
+        continuous_features = ['danceability', 'energy', 'valence', 'tempo', 'popularity']
+
+        for col, feature in enumerate(m4a_feature_list):
+            if feature in continuous_features:
+                train_values = features_arr[train_track_mask, col]
+                mean = train_values.mean()
+                std = train_values.std()
+
+                if std == 0:
+                    std = 1.0
+
+                features_arr[:, col] = (features_arr[:, col] - mean) / std
+
     #tests
-    assert counts_array.sum() == df["count"].sum()
+    assert counts_array.sum() == df["count"].sum() 
     assert counts_array.shape[0] == user_ids.shape[0]
     assert counts_array.shape[1] == track_ids.shape[0]
     assert features_arr.shape[0] == track_ids.shape[0]
+
     d = {
         "counts_train_arr": counts_train_arr,
         "counts_validation_arr": counts_validation_arr,
         "embedding_arr": features_arr,
-        "features": m4a_feature_list,
-        "user_ids": user_ids,
-        "track_ids": track_ids,
+        "features": np.asarray(m4a_feature_list, dtype=str),
+        "user_ids": np.asarray(user_ids, dtype=str),
+        "track_ids": np.asarray(track_ids, dtype=str),
         "track_metadata": track_metadata,
 
     }
@@ -441,7 +461,7 @@ def preprocess_music4all_data(
 
 ############ PCA ###############
 
-def pca_on_preped_data(prepared_data, min_var_ratio=.8, pca=None):
+def pca_on_preped_data(prepared_data, min_var_ratio=.8, pca=None, whiten=False):
     """Fit and apply PCA on the prepared datasets features. 
         Fits only on songs occuring in training split and then transforms both train and val arrays.
         If pca is not None, just transforms train and val arrays with the given transformation.
@@ -458,13 +478,119 @@ def pca_on_preped_data(prepared_data, min_var_ratio=.8, pca=None):
 
     if pca is None:
         print(f"Fitting PCA on songs in training data...")
-        pca = PCA(n_components=min_var_ratio, svd_solver="full")
+        pca = PCA(n_components=min_var_ratio, svd_solver="full", whiten=whiten)
 
         pca.fit(X[train_mask])
-        print(f"Used {pca.n_components_} PCs, explaining {pca.explained_variance_ratio_.sum():.1%} of the variance.")
+        print(f"{pca.n_components_} PCs, explaining {pca.explained_variance_ratio_.sum():.1%} of the variance.")
         
     print(f"Applying transformation on all songs...")
     embed_arr = pca.transform(X)
     print("done")
     print()
     return embed_arr, pca
+
+
+
+###### loading dataset #######
+
+def check_split_counts(counts_train, counts_val):
+    if counts_train.sum() == 0:
+        raise ValueError("Training split contains no plays.")
+    if counts_val.sum() == 0:
+        raise ValueError("Validation split contains no plays.")
+
+def load_dataset(
+        dataset, 
+        n_users, 
+        preloaded=True, 
+        pcs=3, 
+        m4a_feature_list=["danceability", "energy", "valence"], 
+        standardize_music4all=True,
+        train_split_frac=0.8, 
+        sampling_seed=0, 
+        split_seed=0,
+        data_dir=Path.home() / "data_bs",
+        preloaded_data_dir="data/downsampled_10user_dataset.npz",
+        whiten=False,
+        
+):
+    if dataset == 'yambda':
+        if preloaded:
+            data = np.load(preloaded_data_dir)
+            counts_train = data["counts_train_arr"]
+            counts_val = data["counts_validation_arr"]
+            actual_users = counts_train.shape[0]
+            if n_users is not None and actual_users != n_users:
+                raise ValueError(f"Config requests {n_users} users, but the file contains {actual_users}.")
+        else:
+            y_listens_data_dir = data_dir / "flat/50m/listens.parquet"
+            y_embed_data_dir = data_dir / "embeddings.parquet"
+            data = preprocess_yambda_data(
+                y_listens_data_dir,
+                y_embed_data_dir,
+                played_ratio_cutoff=50,
+                min_events_per_user=1,
+                n_users=n_users,
+                sample_seed=sampling_seed,
+                split_seed=split_seed,
+                train_split_frac=train_split_frac,
+                batch_size=100_000,
+                embedding_col="normalized_embed",
+            )
+            counts_train = data["counts_train_arr"]
+            counts_val = data["counts_validation_arr"]
+
+        check_split_counts(counts_train, counts_val)
+        if pcs is not None:
+            transformed_embeddings, pca = pca_on_preped_data(data, min_var_ratio=pcs, whiten=whiten)
+
+            assert pcs <= transformed_embeddings.shape[1], f"Requested {pcs} PCs, but only {transformed_embeddings.shape[1]} available."
+            assert pcs > 0, f"Requested {pcs} PCs, but must be > 0."
+
+            X = transformed_embeddings[:, :pcs]
+            print(f"Using {pcs} PCs, explaining {pca.explained_variance_ratio_[:pcs].sum():.1%} of the variance.")
+        else: 
+            X = data["embedding_arr"]
+            print(f"Using all {X.shape[1]} features.")
+            
+        return X, counts_train, counts_val, data
+    
+    elif dataset == 'music4all':
+        m4a_data_dir =  data_dir / "music4all"
+        data = preprocess_music4all_data(
+            data_dir=m4a_data_dir, 
+            n_users=n_users, 
+            m4a_feature_list=m4a_feature_list, 
+            train_split_frac=train_split_frac, 
+            split_seed=split_seed, 
+            sample_seed=sampling_seed,
+            standardize_music4all=standardize_music4all,
+        )
+        X = data["embedding_arr"]
+        counts_train = data["counts_train_arr"]
+        counts_val = data["counts_validation_arr"]
+        check_split_counts(counts_train, counts_val)
+        return X, counts_train, counts_val, data
+
+    else:
+        raise ValueError("Unknown dataset...")
+
+
+def save_preprocessed_data(data, save_path):
+    save_path = Path(save_path)
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+
+    arrays = {
+        'counts_train_arr': data['counts_train_arr'],
+        'counts_validation_arr': data['counts_validation_arr'],
+        'embedding_arr': data['embedding_arr'],
+        'user_ids': data['user_ids'],
+        'track_ids': data['track_ids'],
+    }
+
+    # Music4All specific
+    if 'features' in data:
+        arrays['features'] = data['features']
+
+    np.savez_compressed(save_path, **arrays)
+    print(f"Preprocessed data saved to {save_path}")

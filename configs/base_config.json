@@ -1,0 +1,52 @@
+{
+  "verbose": false,
+  "seed": 0,
+  "inference": "svi",
+  "data": {
+    "dataset": "yambda",
+    "n_users": 10,
+    "preloaded": true,
+    "pcs": 3,
+    "whiten": true,
+    "m4a_feature_list": [
+      "danceability",
+      "energy",
+      "valence",
+      "tempo"
+    ],
+    "standardize_music4all": true,
+    "train_val_split": 0.8,
+    "sampling_seed": 0,
+    "train_val_split_seed": 0,
+    "data_dir": "data/raw",
+    "preloaded_data_dir": "data/downsampled_10user_dataset.npz"
+  },
+  "model": {
+    "model_type": "linear",
+    "weights_scale": "lin"
+  },
+  "prior": {
+    "prior_type": "hierarchical",
+    "mu0": 0,
+    "smu": 1.5,
+    "stau": 2.0,
+    "s_ind": 2.5,
+    "scale_by_sqrt_p": true
+  },
+  "svi": {
+    "guide_type": "diagonal",
+    "adam_lr": 0.01,
+    "n_steps": 1000,
+    "posterior_samples": 100
+  },
+  "mcmc": {
+    "num_warmup": 300,
+    "num_samples": 500,
+    "num_chains": 2,
+    "chain_method": "sequential"
+  },
+  "checks": {
+    "n_draws": 20,
+    "top_share": 0.01
+  }
+}

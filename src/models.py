@@ -1,11 +1,13 @@
 # src/models.py
 
+import jax
 import numpy as np
 from scipy.special import logsumexp
 import jax.numpy as jnp
 from jax.nn import log_softmax
 import numpyro
 import numpyro.distributions as dist
+from tqdm.auto import tqdm
 
 
 def linear_scores(X, beta):
@@ -69,12 +71,14 @@ def hierarchical_score_model(
         play_counts,
         mu0=0,
         smu=1,
-        tau0=1,
-        prior_type="hierachical",
+        stau=1,
+        prior_type="hierarchical",
         weights_scale="lin",
         model_type="linear",
+        scale_by_sqrt_p=False,
+        s_ind=1.0,
 ):
-    """Score model with hierachical prior, lin or log scaled weigths
+    """Score model with hierarchical prior, lin or log scaled weigths
     and using a linear or quadratic score model.
     """
     n_users = play_counts.shape[0]
@@ -91,14 +95,15 @@ def hierarchical_score_model(
     else:
         raise ValueError("Unknown weigths_scale setting...")
 
-    if prior_type == "hierachical":
-        mu = numpyro.sample("mu", dist.Normal(mu0, smu).expand([p]).to_event(1))
-        tau = numpyro.sample("tau", dist.HalfNormal(tau0).expand([p]).to_event(1))
+    scale = np.sqrt(p) if scale_by_sqrt_p else 1.0
+    if prior_type == "hierarchical":
+        mu = numpyro.sample("mu", dist.Normal(mu0, smu / scale).expand([p]).to_event(1))
+        tau = numpyro.sample("tau", dist.HalfNormal(stau / scale).expand([p]).to_event(1))
 
     # simple independent version were all params share the same
     # more advanced would be to fit the mu and tau for all params (maybe later)
     elif prior_type == "independent":
-        mu, tau = 0.0, 1.0
+        mu, tau = 0.0, s_ind / scale
     else:
         raise ValueError(f"Unknown prior_type: {prior_type!r}")
 
@@ -123,7 +128,7 @@ def hierarchical_score_model(
 
 ########## validation ##############
 
-def validatio_nlpd(X, counts, theta_draws, model='linear'):
+def validatio_nlpd(X, counts, theta_draws, model='linear', *, progress_bar=False):
     u, d = counts.shape
     f = X.shape[1]
     # stack chains
@@ -142,7 +147,9 @@ def validatio_nlpd(X, counts, theta_draws, model='linear'):
             beta, Q = split_theta_quadratic(theta, f)
             return quadratic_scores(X, beta, Q)
 
-    for theta in theta_draws:
+    for theta in tqdm(
+        theta_draws, desc="Scoring validation draws", unit="draw", disable=not progress_bar
+    ):
         s = scores(X, theta)                                    # (n_users, n_songs)
         log_probs = song_log_probs(s)                    # (n_users, n_songs)
         log_sum_probs = np.logaddexp(log_sum_probs, log_probs)  # (n_users, n_songs)
@@ -163,6 +170,49 @@ def validatio_nlpd(X, counts, theta_draws, model='linear'):
     nlpd_per_event = loss_per_user.sum() / plays_per_user.sum()
 
     return nlpd_per_user, nlpd_per_event
+
+from jax.scipy.special import logsumexp as jax_logsumexp
+
+@jax.jit
+def played_log_probs(beta, catalog, users, songs):
+    scores = beta @ catalog.T
+    log_normalizer = jax_logsumexp(scores, axis=1)
+    return scores[users, songs] - log_normalizer[users]
+
+def fast_nlpd(X, counts, theta_draws, model="linear"):
+    catalog = jnp.asarray(X)
+    if model == "quadratic":
+        rows, cols = jnp.triu_indices(catalog.shape[1])
+        products = catalog[:, rows] * catalog[:, cols]
+        catalog = jnp.concatenate((catalog, products), axis=1)
+    elif model != "linear":
+        raise ValueError(f"Unknown model: {model!r}")
+
+    draws = jnp.asarray(theta_draws)
+    draws = draws.reshape(-1, *draws.shape[-2:])
+    if draws.shape[-1] != catalog.shape[1]:
+        raise ValueError(
+            f"{model} expects {catalog.shape[1]} coefficients per listener, "
+            f"got {draws.shape[-1]}"
+        )
+
+    users, songs = np.nonzero(counts)
+    play_counts = counts[users, songs]
+    indices = (jnp.asarray(users), jnp.asarray(songs))
+    log_total = np.full(len(users), -np.inf)
+
+    for theta in tqdm(draws, desc="Scoring validation draws", unit="draw"):
+        selected = played_log_probs(theta, catalog, *indices)
+        np.logaddexp(log_total, np.asarray(selected), out=log_total)
+
+    log_predictive = log_total - np.log(len(draws))
+    plays = np.bincount(users, weights=play_counts, minlength=counts.shape[0])
+    losses = np.bincount(
+        users, weights=-play_counts * log_predictive, minlength=counts.shape[0]
+    )
+    active = plays > 0
+    return losses[active] / plays[active], losses.sum() / plays.sum()
+
 
 
 def uniform_baseline(X):
