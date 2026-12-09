@@ -11,11 +11,11 @@ python -m pip install -r requirements-pipeline.txt
 python -m scripts.pipeline_script
 ```
 
-Alternatively, start Jupyter in this checkout and run all cells in [the pipeline notebook](notebooks/luis/pipeline_script.ipynb). The prepared sample is included. The optional download cell can fetch the raw Yambda listens and embeddings when you set `preloaded` to `false`. The embeddings alone need roughly 14 GiB. Existing files are reused.
+Alternatively, start Jupyter in this checkout and run all cells in [the pipeline notebook](notebooks/note_scripts/pipeline_script.ipynb). The prepared sample is included. The optional download cell can fetch the raw Yambda listens and embeddings when you set `preloaded` to `false`. The embeddings alone need roughly 14 GiB. Existing files are reused.
 
 ## Configure an analysis
 
-[The example config](configs/base_config.json) uses 10 listeners, three whitened PCs, a linear model, a hierarchical prior and diagonal SVI. [The 100-listener config](configs/analysis_100users.json) uses the committed 100-user sample and the inference settings from Luis's Euler config. For example, run
+[The example config](configs/base_config.json) uses 10 listeners, three whitened PCs, a linear model, a hierarchical prior and diagonal SVI. [The 100-listener config](configs/analysis_100users.json) uses the committed 100-user sample. For example, run
 
 ```sh
 python -m scripts.pipeline_script --config configs/analysis_100users.json --output results
